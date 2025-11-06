@@ -51,17 +51,17 @@ const renderMarkdown = (text: string): React.ReactNode[] => {
 export const ChatMessage: React.FC<ChatMessageProps> = ({ message, isLoading }) => {
   const isUser = message.role === 'user';
 
-  const containerClasses = isUser ? 'flex justify-end items-start space-x-3' : 'flex justify-start items-start space-x-3';
+  const containerClasses = isUser ? 'flex justify-end items-start space-x-2 sm:space-x-3' : 'flex justify-start items-start space-x-2 sm:space-x-3';
   const bubbleClasses = isUser 
-    ? 'bg-blue-600 rounded-lg p-3 max-w-lg shadow-md' 
-    : 'bg-gray-800 rounded-lg p-3 max-w-lg shadow-md min-h-[44px] flex items-center';
+    ? 'bg-blue-600 rounded-lg p-3 shadow-md max-w-3/5 sm:max-w-2/3 lg:max-w-lg' 
+    : 'bg-gray-800 rounded-lg p-3 shadow-md min-h-[44px] flex items-center max-w-3/5 sm:max-w-2/3 lg:max-w-lg';
   
   const iconContainerClasses = `w-10 h-10 flex-shrink-0 rounded-full flex items-center justify-center border-2 ${isUser ? 'bg-gray-700 border-gray-500' : 'bg-blue-500/20 border-blue-400'}`;
 
   const UserMessage = () => (
     <>
       <div className={bubbleClasses}>
-        <p className="text-white whitespace-pre-wrap">{message.text}</p>
+        <p className="text-white whitespace-pre-wrap break-words">{message.text}</p>
       </div>
       <div className={iconContainerClasses}>
         <UserIcon />
@@ -80,7 +80,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, isLoading }) 
             <LoadingSpinner />
           </div>
         ) : (
-          <p className="text-gray-200 whitespace-pre-wrap">
+          <p className="text-gray-200 whitespace-pre-wrap break-words min-w-0">
             {renderMarkdown(message.text)}
           </p>
         )}

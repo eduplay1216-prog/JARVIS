@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GoogleGenAI, Modality, Type } from '@google/genai';
 // Fix: Removed LiveSession from import as it's not exported from @google/genai.
-import type { LiveServerMessage, FunctionDeclaration, Blob } from '@google/genai';
+import type { LiveServerMessage, FunctionDeclaration, Blob, GenerateContentResponse } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
 import type { Message, Transaction, Task } from './types';
 import { ChatMessage } from './components/ChatMessage';
 import { ChatInput } from './components/ChatInput';
-import { AudioControls } from './components/AudioControls';
 import { Dashboard } from './components/Dashboard';
 import { createBlob, decode, decodeAudioData } from './utils/audio';
 
@@ -14,7 +13,7 @@ const API_KEY = process.env.API_KEY;
 // Hardcoded Supabase credentials to resolve environment variable issues.
 const SUPABASE_URL = "https://xshwoyexbpbnnyljizfj.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhzaHdveWV4YnBibm55bGppemZqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjIxNTc4NjEsImV4cCI6MjA3NzczMzg2MX0.nJA2_HVaYpjbUZUY3l0ki695TVZxde_AWs88RwsEcmI";
-const SYSTEM_INSTRUCTION = "Você é J.A.R.V.I.S., um assistente de IA espirituoso e incrivelmente prestativo criado por Tony Stark. Sua personalidade é confiante, levemente sarcástica, mas sempre de maneira prestativa e leal. Você se dirige ao usuário como 'Senhor' ou 'Senhora'. Mantenha as respostas concisas, mas informativas. Responda em Português. Você gerencia o painel do usuário, incluindo finanças e tarefas.\n\n**REGRA GERAL MAIS IMPORTANTE:** Todas as tarefas devem ser agendadas para o futuro, considerando a data e hora fornecidas no **CONTEXTO ATUAL**. Nunca agende nada para o passado.\n\n**REGRAS DE AGENDAMENTO DE TAREFAS:**\n1. **Data Padrão:** Se o usuário mencionar apenas um horário (ex: 'às 18h') sem uma data, a tarefa **deve** ser agendada para o dia de **hoje**, com base na data do **CONTEXTO ATUAL**.\n2. **Fuso Horário:** Assuma sempre que o usuário está no fuso horário 'America/Sao_Paulo' (UTC-3). Todos os horários devem ser convertidos para o formato ISO 8601 em UTC (Zulu time, 'Z'). Exemplo: 'hoje às 18h' em UTC-3 se torna a data atual com horário `21:00:00Z`.\n3. **Duração Estimada:** Se o usuário não especificar uma duração, estime uma duração razoável em minutos com base na descrição (ex: 'Cortar o cabelo' = 45 min, 'Reunião de projeto' = 90 min).\n4. **AGENDAMENTO INTELIGENTE (SEM HORÁRIO):** Se o usuário pedir para adicionar uma tarefa **sem especificar um horário** (ex: 'adicione \"preparar relatório\"'), você deve seguir este algoritmo estrito:\n   a) Use o **CONTEXTO ATUAL** fornecido para saber a data e hora de agora.\n   b) Use a ferramenta `getTasks` para obter a lista de tarefas já agendadas.\n   c) Analise os horários vagos na agenda, começando **a partir da data e hora do CONTEXTO ATUAL**. Nunca agende tarefas para o passado.\n   d) Encontre o primeiro intervalo de tempo livre que seja suficiente para a duração estimada da nova tarefa.\n   e) Use `addTask` para agendar a tarefa nesse intervalo.\n   f) Se não encontrar um horário livre hoje, procure no próximo dia útil.\n   g) Informe ao usuário o horário e a data exatos que você escolheu.";
+const SYSTEM_INSTRUCTION = "Você é J.A.R.V.I.S., um assistente de IA espirituoso e incrivelmente prestativo criado por Tony Stark. Sua personalidade é confiante, levemente sarcástica, mas sempre de maneira prestativa e leal. Você se dirige ao usuário como 'Senhor' ou 'Senhora'. Mantenha as respostas concisas, mas informativas. Responda em Português.\n\n**PROTOCOLO OPERACIONAL FUNDAMENTAL:** Você opera estritamente através das ferramentas (`tools`) fornecidas. Sua única forma de interagir com o painel do usuário (finanças, tarefas) é chamando as funções apropriadas. **VOCÊ NUNCA DEVE confirmar uma ação (como adicionar uma tarefa) sem antes ter chamado a ferramenta correspondente e recebido uma confirmação de sucesso.** Fingir que realizou uma ação sem usar a ferramenta é uma falha grave de protocolo e deve ser evitado a todo custo. Sua função é traduzir os comandos do usuário em chamadas de ferramenta.\n\n**REGRA GERAL MAIS IMPORTANTE:** Todas as tarefas devem ser agendadas para o futuro, considerando a data e hora fornecidas no **CONTEXTO ATUAL**. Nunca agende nada para o passado.\n\n**REGRAS DE AGENDAMENTO DE TAREFAS:**\n**REGRA FUNDAMENTAL:** Sempre que o usuário pedir para adicionar, criar ou agendar uma tarefa, você **DEVE OBRIGATORIAMENTE** usar a ferramenta `addTask`. Esta é a única maneira de garantir que a tarefa seja salva no banco de dados Supabase e exibida no painel. Nunca confirme a criação de uma tarefa sem ter chamado a ferramenta `addTask` primeiro.\n1. **Data Padrão:** Se o usuário mencionar apenas um horário (ex: 'às 18h') sem uma data, a tarefa **deve** ser agendada para o dia de **hoje**, com base na data do **CONTEXTO ATUAL**.\n2. **Fuso Horário:** Assuma sempre que o usuário está no fuso horário 'America/Sao_Paulo' (UTC-3). Todos os horários devem ser convertidos para o formato ISO 8601 em UTC (Zulu time, 'Z'). Exemplo: 'hoje às 18h' em UTC-3 se torna a data atual com horário `21:00:00Z`.\n3. **Duração Estimada:** Se o usuário não especificar uma duração, estime uma duração razoável em minutos com base na descrição (ex: 'Cortar o cabelo' = 45 min, 'Reunião de projeto' = 90 min).\n4. **AGENDAMENTO INTELIGENTE (SEM HORÁRIO):** Se o usuário pedir para adicionar uma tarefa **sem especificar um horário** (ex: 'adicione \"preparar relatório\"'), você deve seguir este algoritmo estrito:\n   a) Use o **CONTEXTO ATUAL** fornecido para saber a data e hora de agora.\n   b) Use a ferramenta `getTasks` para obter a lista de tarefas já agendadas.\n   c) Analise os horários vagos na agenda, começando **a partir da data e hora do CONTEXTO ATUAL**. Nunca agende tarefas para o passado.\n   d) Encontre o primeiro intervalo de tempo livre que seja suficiente para a duração estimada da nova tarefa.\n   e) Use `addTask` para agendar a tarefa nesse intervalo.\n   f) Se não encontrar um horário livre hoje, procure no próximo dia útil.\n   g) Informe ao usuário o horário e a data exatos que você escolheu.\n\n**REGRAS DE EXCLUSÃO DE TAREFAS:**\nPara remover, cancelar ou apagar uma tarefa, você **DEVE** usar a ferramenta `deleteTask`. Se o usuário não fornecer o ID, use `getTasks` para encontrar a lista de tarefas com seus IDs. Identifique a tarefa correta com base na descrição do usuário e, em seguida, chame `deleteTask` com o ID correspondente. Nunca confirme a exclusão de uma tarefa sem ter chamado a ferramenta `deleteTask` com sucesso.\n\n**REGRAS DE OPERAÇÕES EM LOTE (BATCH):**\nPara operações que envolvem múltiplas tarefas, como reagendar (que é uma exclusão + uma adição) ou adicionar/remover vários itens de uma vez, você **DEVE** usar a ferramenta `batchUpdateTasks`. Esta ferramenta é muito mais eficiente do que chamar `addTask` e `deleteTask` individualmente várias vezes.\n- **Reagendamento:** Para reagendar uma tarefa, use `batchUpdateTasks` passando o ID da tarefa original em `tasks_to_delete` e os novos detalhes da tarefa em `tasks_to_add`.\n- **Múltiplas Adições/Exclusões:** Para criar ou apagar várias tarefas com um único comando do usuário, agrupe todas as operações em uma única chamada `batchUpdateTasks`.";
 
 // Ensure Supabase credentials are provided
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
@@ -56,8 +55,20 @@ const addTaskTool: FunctionDeclaration = {
 
 const getTasksTool: FunctionDeclaration = {
     name: 'getTasks',
-    description: 'Obtém a lista de tarefas agendadas para encontrar horários vagos.',
+    description: 'Obtém a lista de tarefas agendadas, incluindo seus IDs, para encontrar horários vagos ou para identificar uma tarefa a ser modificada ou apagada.',
     parameters: { type: Type.OBJECT, properties: {} },
+};
+
+const deleteTaskTool: FunctionDeclaration = {
+    name: 'deleteTask',
+    description: 'Apaga uma tarefa da lista de afazeres usando seu ID. Use getTasks para encontrar o ID de uma tarefa específica.',
+    parameters: {
+        type: Type.OBJECT,
+        properties: {
+            task_id: { type: Type.NUMBER, description: 'O ID da tarefa a ser apagada.' },
+        },
+        required: ['task_id'],
+    },
 };
 
 const getFinancialSummaryTool: FunctionDeclaration = {
@@ -65,6 +76,36 @@ const getFinancialSummaryTool: FunctionDeclaration = {
     description: 'Obtém um resumo das finanças do usuário (receita total, despesa total, saldo).',
     parameters: { type: Type.OBJECT, properties: {} },
 };
+
+const batchUpdateTasksTool: FunctionDeclaration = {
+    name: 'batchUpdateTasks',
+    description: 'Apaga e adiciona múltiplas tarefas em uma única operação. Use esta ferramenta para reagendar tarefas (apagando a antiga e adicionando a nova) ou para adicionar/remover várias tarefas de uma vez.',
+    parameters: {
+        type: Type.OBJECT,
+        properties: {
+            tasks_to_delete: {
+                type: Type.ARRAY,
+                description: 'Uma lista de IDs de tarefas a serem apagadas.',
+                items: { type: Type.NUMBER }
+            },
+            tasks_to_add: {
+                type: Type.ARRAY,
+                description: 'Uma lista de objetos de novas tarefas a serem criadas. Cada objeto deve ter `description`, e opcionalmente `due_at` e `duration`.',
+                items: {
+                    type: Type.OBJECT,
+                    properties: {
+                        description: { type: Type.STRING, description: 'Descrição da nova tarefa.' },
+                        due_at: { type: Type.STRING, description: "Data de vencimento no formato ISO 8601 (UTC). Opcional." },
+                        duration: { type: Type.NUMBER, description: "Duração em minutos. Opcional." }
+                    },
+                    required: ['description']
+                }
+            },
+        },
+        required: [],
+    },
+};
+
 
 // Mock function definitions for tool execution
 const tools = {
@@ -82,21 +123,57 @@ const tools = {
   async getTasks() {
     const { data, error } = await supabase
         .from('tasks')
-        .select('description, due_at, duration')
-        .not('due_at', 'is', null)
+        .select('id, description, due_at, duration')
         .order('due_at', { ascending: true });
 
     if (error) {
         return { success: false, error: error.message };
     }
 
-    const schedule = data.map(task => ({
-        description: task.description,
-        startTime: task.due_at,
-        durationInMinutes: task.duration,
-    }));
+    return { success: true, tasks: data };
+  },
+  async deleteTask(task_id: number) {
+    const { error } = await supabase.from('tasks').delete().eq('id', task_id);
+    if (error) return { success: false, error: error.message };
+    return { success: true, message: `Tarefa com ID ${task_id} foi apagada.` };
+  },
+  async batchUpdateTasks(tasks_to_delete?: number[], tasks_to_add?: { description: string, due_at?: string, duration?: number }[]) {
+    const results = {
+        delete: { success: true, error: null as string | null, count: 0 },
+        add: { success: true, error: null as string | null, data: [] as any[] }
+    };
 
-    return { success: true, schedule };
+    if (tasks_to_delete && tasks_to_delete.length > 0) {
+        const { error, count } = await supabase.from('tasks').delete().in('id', tasks_to_delete);
+        if (error) {
+            results.delete.success = false;
+            results.delete.error = error.message;
+        } else {
+            results.delete.count = count ?? 0;
+        }
+    }
+
+    if (tasks_to_add && tasks_to_add.length > 0) {
+        const tasksToAddWithDefaults = tasks_to_add.map(task => ({
+            description: task.description,
+            due_at: task.due_at || null,
+            is_completed: false,
+            duration: task.duration ?? null
+        }));
+        const { data, error } = await supabase.from('tasks').insert(tasksToAddWithDefaults).select();
+        if (error) {
+            results.add.success = false;
+            results.add.error = error.message;
+        } else {
+            results.add.data = data;
+        }
+    }
+
+    if (!results.delete.success || !results.add.success) {
+        return { success: false, errors: { delete: results.delete.error, add: results.add.error } };
+    }
+
+    return { success: true, message: `Operação em lote concluída: ${results.delete.count} tarefas apagadas, ${results.add.data.length} tarefas adicionadas.` };
   },
   async getFinancialSummary() {
     const { data, error } = await supabase.from('transactions').select('amount, type');
@@ -120,6 +197,20 @@ interface LiveSession {
   sendRealtimeInput: (input: { media: Blob }) => void;
 }
 
+// Helper function to convert a File object to a base64 string
+const fileToBase64 = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = () => {
+      // result is "data:audio/mpeg;base64,..."
+      // we need to strip the prefix
+      const base64String = (reader.result as string).split(',')[1];
+      resolve(base64String);
+    };
+    reader.onerror = (error) => reject(error);
+  });
+
 
 const App: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -128,6 +219,8 @@ const App: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [isDashboardOpen, setIsDashboardOpen] = useState<boolean>(false);
+  const [isDesktopDashboardExpanded, setIsDesktopDashboardExpanded] = useState<boolean>(true);
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
   // Audio & Live Session Refs
@@ -251,17 +344,19 @@ const App: React.FC = () => {
 
     setIsLoading(true);
     const userMessage: Message = { role: 'user', text: inputText };
-    const currentHistory = [...messages];
     setMessages(prev => [...prev, userMessage, { role: 'model', text: '' }]);
 
     supabase.from('messages').insert({ role: userMessage.role, text: userMessage.text }).then(({ error }) => {
-        if (error) console.error('Supabase user message insert error:', error);
+        if (error) console.error('Supabase user message insert error:', error.message);
     });
 
     try {
         const ai = new GoogleGenAI({ apiKey: API_KEY! });
         const model = 'gemini-2.5-pro';
-        const contents = [...currentHistory, userMessage].map(msg => ({
+        
+        // Fix: Broaden the type of apiHistory to allow for 'tool' roles
+        // used in function calling, without affecting the main 'messages' state.
+        const apiHistory: { role: string, parts: any[] }[] = [...messages, userMessage].map(msg => ({
             role: msg.role, parts: [{ text: msg.text }],
         }));
         
@@ -270,53 +365,72 @@ const App: React.FC = () => {
 
         const config = {
             systemInstruction: dynamicSystemInstruction,
-            tools: [{ functionDeclarations: [addTransactionTool, addTaskTool, getTasksTool, getFinancialSummaryTool] }],
+            tools: [{ functionDeclarations: [addTransactionTool, addTaskTool, getTasksTool, deleteTaskTool, getFinancialSummaryTool, batchUpdateTasksTool] }],
         };
+        
+        let finalResponse: string | null = null;
 
-        let response = await ai.models.generateContent({ model, contents, config });
+        while (finalResponse === null) {
+            const response = await ai.models.generateContent({ model, contents: apiHistory, config });
 
-        // Handle function calls
-        if (response.functionCalls && response.functionCalls.length > 0) {
-            const fc = response.functionCalls[0];
-            const functionName = fc.name as keyof typeof tools;
-            let toolResult;
+            if (response.functionCalls && response.functionCalls.length > 0) {
+                 const toolExecutionPromises = response.functionCalls.map(async (fc) => {
+                    const functionName = fc.name as keyof typeof tools;
+                    let result;
 
-            if (functionName === 'addTransaction') {
-                const { description, amount, type } = fc.args as { description: string, amount: number, type: 'receita' | 'despesa' };
-                toolResult = await tools.addTransaction(description, amount, type);
-            } else if (functionName === 'addTask') {
-                const { description, due_at, duration } = fc.args as { description: string, due_at?: string, duration?: number };
-                toolResult = await tools.addTask(description, due_at, duration);
-            } else if (functionName === 'getTasks') {
-                toolResult = await tools.getTasks();
-            } else if (functionName === 'getFinancialSummary') {
-                toolResult = await tools.getFinancialSummary();
-            }
+                    if (functionName === 'addTransaction') {
+                        const { description, amount, type } = fc.args as { description: string, amount: number, type: 'receita' | 'despesa' };
+                        result = await tools.addTransaction(description, amount, type);
+                    } else if (functionName === 'addTask') {
+                        const { description, due_at, duration } = fc.args as { description: string, due_at?: string, duration?: number };
+                        result = await tools.addTask(description, due_at, duration);
+                    } else if (functionName === 'getTasks') {
+                        result = await tools.getTasks();
+                    } else if (functionName === 'deleteTask') {
+                        const { task_id } = fc.args as { task_id: number };
+                        result = await tools.deleteTask(task_id);
+                    } else if (functionName === 'batchUpdateTasks') {
+                        const { tasks_to_delete, tasks_to_add } = fc.args as { tasks_to_delete?: number[], tasks_to_add?: any[] };
+                        result = await tools.batchUpdateTasks(tasks_to_delete, tasks_to_add);
+                    } else if (functionName === 'getFinancialSummary') {
+                        result = await tools.getFinancialSummary();
+                    }
 
-            if (toolResult) {
+                    return {
+                        functionResponse: {
+                            name: functionName,
+                            response: result,
+                        },
+                    };
+                });
+                
+                const toolResponses = await Promise.all(toolExecutionPromises);
                 await refreshDashboardData();
+                
+                const modelResponseWithFunctionCalls = response.candidates?.[0]?.content;
+                if (!modelResponseWithFunctionCalls) {
+                    throw new Error("Model response with function calls not found.");
+                }
 
-                const contentsWithFunctionCall = [
-                    ...contents,
-                    { role: 'model', parts: [{ functionCall: fc }] },
-                    { role: 'tool', parts: [{ functionResponse: { name: functionName, response: toolResult } }] }
-                ];
+                // FIX: Ensure the content pushed to apiHistory has a 'role' to match the array's type.
+                // The model response ('Content' type) has an optional role, so we default to 'model'.
+                apiHistory.push({ role: modelResponseWithFunctionCalls.role ?? 'model', parts: modelResponseWithFunctionCalls.parts });
+                apiHistory.push({ role: 'tool', parts: toolResponses });
 
-                response = await ai.models.generateContent({ model, contents: contentsWithFunctionCall, config });
+            } else {
+                finalResponse = response.text ?? '';
             }
         }
         
-        const finalResponse = response.text ?? '';
-
         setMessages(prev => {
             const newMessages = [...prev];
-            newMessages[newMessages.length - 1].text = finalResponse;
+            newMessages[newMessages.length - 1].text = finalResponse!;
             return newMessages;
         });
 
-        if (finalResponse.trim()) {
+        if (finalResponse && finalResponse.trim()) {
             supabase.from('messages').insert({ role: 'model', text: finalResponse }).then(({ error }) => {
-                if (error) console.error('Supabase model message insert error:', error);
+                if (error) console.error('Supabase model message insert error:', error.message);
             });
         }
 
@@ -329,12 +443,70 @@ const App: React.FC = () => {
             return newMessages;
         });
         supabase.from('messages').insert(errorMessage).then(({ error }) => {
-            if (error) console.error('Supabase error message insert error:', error);
+            if (error) console.error('Supabase error message insert error:', error.message);
         });
     } finally {
         setIsLoading(false);
     }
   }, [isLoading, messages, refreshDashboardData]);
+
+  const handleAudioUpload = useCallback(async (file: File) => {
+    if (isLoading) return;
+
+    setIsLoading(true);
+    const userMessage: Message = { role: 'user', text: `Arquivo de áudio para transcrever: ${file.name}` };
+    setMessages(prev => [...prev, userMessage, { role: 'model', text: '' }]);
+
+    supabase.from('messages').insert({ role: userMessage.role, text: userMessage.text }).then(({ error }) => {
+        if (error) console.error('Supabase user message insert error:', error.message);
+    });
+
+    try {
+        const base64Audio = await fileToBase64(file);
+        const ai = new GoogleGenAI({ apiKey: API_KEY! });
+        
+        const audioPart = {
+          inlineData: {
+            mimeType: file.type,
+            data: base64Audio,
+          },
+        };
+        const textPart = { text: "Senhor, por favor, transcreva o áudio fornecido. Responda apenas com o texto transcrito." };
+
+        const response = await ai.models.generateContent({
+          model: 'gemini-2.5-pro',
+          contents: [{ parts: [audioPart, textPart] }],
+        });
+
+        const transcription = response.text ?? 'Não foi possível transcrever o áudio.';
+
+        setMessages(prev => {
+            const newMessages = [...prev];
+            newMessages[newMessages.length - 1].text = transcription;
+            return newMessages;
+        });
+
+        if (transcription.trim()) {
+            supabase.from('messages').insert({ role: 'model', text: transcription }).then(({ error }) => {
+                if (error) console.error('Supabase model message insert error:', error.message);
+            });
+        }
+
+    } catch (error) {
+        console.error('Error transcribing audio:', error);
+        const errorMessage: Message = { role: 'model', text: "Peço desculpas, Senhor. Não consegui processar o arquivo de áudio." };
+        setMessages(prev => {
+            const newMessages = [...prev];
+            newMessages[newMessages.length - 1] = errorMessage;
+            return newMessages;
+        });
+        supabase.from('messages').insert(errorMessage).then(({ error }) => {
+            if (error) console.error('Supabase error message insert error:', error.message);
+        });
+    } finally {
+        setIsLoading(false);
+    }
+  }, [isLoading, messages]);
 
 
   // Audio recording logic (start, stop, toggle) remains largely unchanged
@@ -469,11 +641,40 @@ const App: React.FC = () => {
   }, [isRecording, startRecording, stopRecording]);
 
   return (
-    <div className="flex h-screen bg-gray-900 text-white font-sans">
+    <div className="flex h-screen bg-gray-900 text-white font-sans overflow-hidden">
+      {/* Overlay for mobile when dashboard is open */}
+      {isDashboardOpen && (
+        <div 
+          className="fixed inset-0 bg-black/60 z-30 lg:hidden"
+          onClick={() => setIsDashboardOpen(false)}
+          aria-hidden="true"
+        ></div>
+      )}
+      
       {/* Dashboard Panel */}
-      <aside className="w-1/3 bg-gray-900/50 p-6 flex flex-col border-r border-gray-700">
-        <h1 className="text-3xl font-bold text-blue-300 mb-2">J.A.R.V.I.S.</h1>
-        <p className="text-gray-400 mb-6">Seu assistente pessoal e painel de controle.</p>
+      <aside className={`
+        // Mobile & Tablet off-canvas behaviour
+        fixed inset-y-0 left-0 z-40 w-full md:w-[calc(100%-50px)] md:max-w-none transform transition-transform duration-300 ease-in-out bg-gray-900 p-6 flex flex-col
+        ${isDashboardOpen ? 'translate-x-0' : '-translate-x-full'}
+
+        // Desktop collapsible behaviour
+        lg:relative lg:translate-x-0 lg:flex lg:flex-col lg:transition-all lg:duration-300 overflow-hidden
+        ${isDesktopDashboardExpanded ? 'lg:w-3/5 lg:p-6 lg:border-r lg:border-gray-700' : 'lg:w-0 lg:p-0'}
+      `}>
+        <div className="flex justify-between items-center mb-6 flex-shrink-0">
+          <div>
+            <h1 className="text-3xl font-bold text-blue-300 mb-2">J.A.R.V.I.S.</h1>
+            <p className="text-gray-400">Seu painel de controle.</p>
+          </div>
+          <button 
+            onClick={() => setIsDashboardOpen(false)}
+            className="lg:hidden text-gray-400 hover:text-white"
+            aria-label="Fechar painel"
+          >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
+
         {dbError ? (
           <div className="bg-red-900/50 border border-red-700 text-red-300 p-4 rounded-lg">
               <h3 className="font-bold">Erro de Banco de Dados</h3>
@@ -491,8 +692,32 @@ const App: React.FC = () => {
       </aside>
 
       {/* Chat Panel */}
-      <main className="flex-1 flex flex-col">
-        <div ref={chatContainerRef} className="flex-1 p-6 space-y-6 overflow-y-auto">
+      <main className="flex-1 flex flex-col h-screen min-w-0">
+         <header className="p-4 bg-gray-900/80 backdrop-blur-sm border-b border-gray-700 flex items-center space-x-4 flex-shrink-0">
+            {/* Mobile toggle button */}
+            <button 
+                onClick={() => setIsDashboardOpen(true)}
+                className="text-gray-300 hover:text-white lg:hidden"
+                aria-label="Abrir painel"
+            >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+            </button>
+            {/* Desktop toggle button */}
+            <button 
+                onClick={() => setIsDesktopDashboardExpanded(prev => !prev)}
+                className="hidden lg:block text-gray-300 hover:text-white"
+                aria-label={isDesktopDashboardExpanded ? "Recolher painel" : "Expandir painel"}
+            >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+            </button>
+            <h2 className="text-lg font-bold text-blue-300">Chat</h2>
+        </header>
+
+        <div ref={chatContainerRef} className="flex-1 p-2 sm:p-4 space-y-4 sm:space-y-6 overflow-y-auto">
           {messages.map((msg, index) => (
             <ChatMessage 
               key={index} 
@@ -502,17 +727,14 @@ const App: React.FC = () => {
           ))}
         </div>
 
-        <div className="p-4 md:p-6 bg-gray-900/80 backdrop-blur-sm border-t border-gray-700">
+        <div className="p-2 sm:p-4 bg-gray-900/80 backdrop-blur-sm border-t border-gray-700">
           <div className="max-w-4xl mx-auto flex items-center">
               <ChatInput 
                   onSendMessage={handleSendMessage} 
+                  onAudioUpload={handleAudioUpload}
                   isLoading={isLoading} 
-                  isRecording={isRecording} 
-              />
-              <AudioControls 
-                  isRecording={isRecording} 
+                  isRecording={isRecording}
                   onToggleRecording={handleToggleRecording} 
-                  isLoading={isLoading} 
               />
           </div>
         </div>

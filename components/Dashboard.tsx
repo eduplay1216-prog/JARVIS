@@ -234,8 +234,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ transactions, tasks, onUpd
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
 
     const income = transactions.filter(t => t.type === 'receita').reduce((sum, t) => sum + t.amount, 0);
-    const expenses = transactions.filter(t => t.type === 'despesa').reduce((sum, t) => sum + t.amount, 0);
-    const balance = income + expenses;
+    const expenses = transactions.filter(t => t.type === 'despesa').reduce((sum, t) => sum + Math.abs(t.amount), 0);
+    const balance = income - expenses;
     
     const tasksByDate = useMemo(() => {
         const map = new Map<string, Task[]>();

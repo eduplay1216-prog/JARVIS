@@ -235,14 +235,24 @@ export const env: Environment = {
     const dbFunctions: { [key: string]: (...args: any[]) => Promise<any> } = {
         create_task: async ({ description, due_at, duration }) => {
             if (!session) return { error: "Usuário não autenticado." };
-            const { data, error } = await supabase.from('tasks').insert([{ description, due_at, duration, user_id: session.user.id }]).select();
+            const taskData: any = { description, user_id: session.user.id };
+            if (due_at) {
+                taskData.due_at = due_at;
+                taskData.duration = duration || 60;
+            }
+            const { data, error } = await supabase.from('tasks').insert([taskData]).select();
             if (error) return { error: error.message };
             fetchData();
             return { success: true, task: data?.[0] };
         },
         update_task: async ({ id, updates }) => {
             if (!session) return { error: "Usuário não autenticado." };
-            const { data, error } = await supabase.from('tasks').update(updates).eq('id', id).eq('user_id', session.user.id).select();
+            const cleanUpdates: any = {};
+            if (updates.description !== undefined) cleanUpdates.description = updates.description;
+            if (updates.due_at !== undefined) cleanUpdates.due_at = updates.due_at;
+            if (updates.duration !== undefined) cleanUpdates.duration = updates.duration;
+            if (updates.is_completed !== undefined) cleanUpdates.is_completed = updates.is_completed;
+            const { data, error } = await supabase.from('tasks').update(cleanUpdates).eq('id', id).eq('user_id', session.user.id).select();
             if (error) return { error: error.message };
             fetchData();
             return { success: true, updated_task: data?.[0] };
@@ -256,7 +266,11 @@ export const env: Environment = {
         },
         create_transaction: async ({ description, amount, type }) => {
             if (!session) return { error: "Usuário não autenticado." };
-            const { data, error } = await supabase.from('transactions').insert([{ description, amount, type, user_id: session.user.id }]).select();
+            if (type !== 'receita' && type !== 'despesa') {
+                return { error: "Tipo deve ser 'receita' ou 'despesa'." };
+            }
+            const finalAmount = type === 'despesa' ? -Math.abs(amount) : Math.abs(amount);
+            const { data, error } = await supabase.from('transactions').insert([{ description, amount: finalAmount, type, user_id: session.user.id }]).select();
             if (error) return { error: error.message };
             fetchData();
             return { success: true, transaction: data?.[0] };

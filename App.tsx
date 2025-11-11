@@ -1,5 +1,3 @@
-
-
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { GoogleGenAI, Modality, Type } from '@google/genai';
 // Fix: Removed LiveSession from import as it's not exported from @google/genai.
@@ -343,7 +341,7 @@ const App: React.FC = () => {
         },
         async listGoogleCalendarEvents(start_time: string, end_time: string) {
             if (!isGapiAuthenticated) {
-                 return { success: true, events: [], message: "A integração com a Google Agenda não está ativa." };
+                 return { success: false, message: "A integração com a Google Agenda não está ativa. Por favor, conecte sua conta no painel de configurações para continuar." };
             }
             try {
                 const request = {
@@ -500,8 +498,16 @@ const App: React.FC = () => {
         tokenClientRef.current = window.google.accounts.oauth2.initTokenClient({
             client_id: GOOGLE_CLIENT_ID,
             scope: GOOGLE_API_SCOPE,
-            callback: (tokenResponse: any) => {
+            callback: async (tokenResponse: any) => {
                 if (tokenResponse && tokenResponse.access_token) {
+                    const expires_at = Date.now() + (tokenResponse.expires_in || 3600) * 1000;
+                    const tokenWithExpiry = { ...tokenResponse, expires_at };
+
+                    // Persist the token to Supabase user metadata
+                    await supabase.auth.updateUser({
+                        data: { google_calendar_token: tokenWithExpiry }
+                    });
+
                     window.gapi.client.setToken(tokenResponse);
                     setIsGapiAuthenticated(true);
                 }
@@ -521,7 +527,20 @@ const App: React.FC = () => {
             document.body.removeChild(gsiScript);
         }
     };
-}, []);
+  }, []);
+
+  // Effect to check for persisted Google token on app load
+  useEffect(() => {
+    if (session && isGapiLoaded) {
+      const storedToken = session.user.user_metadata?.google_calendar_token;
+
+      // Check if the token exists and is not expired
+      if (storedToken && storedToken.access_token && storedToken.expires_at > Date.now()) {
+        window.gapi.client.setToken(storedToken);
+        setIsGapiAuthenticated(true);
+      }
+    }
+  }, [session, isGapiLoaded]);
 
   const handleGoogleSignIn = () => {
     if (tokenClientRef.current) {
@@ -529,13 +548,23 @@ const App: React.FC = () => {
     }
   };
 
-  const handleGoogleSignOut = () => {
+  const handleGoogleSignOut = async () => {
     const token = window.gapi.client.getToken();
     if (token) {
-        window.google.accounts.oauth2.revoke(token.access_token, () => {
+        window.google.accounts.oauth2.revoke(token.access_token, async () => {
             window.gapi.client.setToken('');
+            // Remove the token from Supabase user metadata
+            await supabase.auth.updateUser({
+                data: { google_calendar_token: null }
+            });
             setIsGapiAuthenticated(false);
         });
+    } else {
+         // If there's no token in gapi, ensure it's cleared from Supabase too
+         await supabase.auth.updateUser({
+            data: { google_calendar_token: null }
+        });
+        setIsGapiAuthenticated(false);
     }
   };
 
@@ -549,10 +578,11 @@ const App: React.FC = () => {
     }
     const userId = session.user.id;
 
-    setIsLoading(true);
     const userMessage: Message = { role: 'user', text: inputText };
-    setMessages(prev => [...prev, userMessage, { role: 'model', text: '' }]);
+    setMessages(prev => [...prev, userMessage]);
+    setIsLoading(true);
 
+    // Save user message to DB
     supabase.from('messages').insert({ role: userMessage.role, text: userMessage.text, user_id: userId }).then(({ error }) => {
         if (error) console.error('Supabase user message insert error:', error.message);
     });
@@ -560,8 +590,9 @@ const App: React.FC = () => {
     try {
         const ai = new GoogleGenAI({ apiKey: API_KEY! });
         const model = 'gemini-2.5-pro';
-        
-        const apiHistory: { role: string, parts: any[] }[] = [...messages, userMessage].map(msg => ({
+
+        const historyForApi = [...messages, userMessage];
+        const apiHistory: { role: string, parts: any[] }[] = historyForApi.map(msg => ({
             role: msg.role, parts: [{ text: msg.text }],
         }));
         
@@ -579,10 +610,6 @@ const App: React.FC = () => {
             const response = await ai.models.generateContent({ model, contents: apiHistory, config });
 
             if (response.functionCalls && response.functionCalls.length > 0) {
-                 // Fix: Refactored the function calling logic to be more robust.
-                 // The original implementation used Object.values(fc.args), which is unreliable as argument order is not guaranteed.
-                 // This new implementation uses a switch statement to call functions with named arguments,
-                 // which is safer and also resolves a cryptic TypeScript error.
                  const toolExecutionPromises = response.functionCalls.map(async (fc) => {
                     const functionName = fc.name;
                     const args = fc.args;
@@ -590,33 +617,27 @@ const App: React.FC = () => {
 
                     switch (functionName) {
                         case 'addTransaction':
-                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
                             result = await tools.addTransaction(args.description as string, args.amount as number, args.type as 'receita' | 'despesa');
                             break;
                         case 'addTask':
-                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
                             result = await tools.addTask(args.description as string, args.due_at as string | undefined, args.duration as number | undefined);
                             break;
                         case 'getTasks':
                             result = await tools.getTasks();
                             break;
                         case 'deleteTask':
-                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
                             result = await tools.deleteTask(args.task_id as number);
                             break;
                         case 'batchUpdateTasks':
-                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
                             result = await tools.batchUpdateTasks(args.tasks_to_delete as number[] | undefined, args.tasks_to_add as { description: string, due_at?: string, duration?: number }[] | undefined);
                             break;
                         case 'getFinancialSummary':
                             result = await tools.getFinancialSummary();
                             break;
                         case 'createGoogleCalendarEvent':
-                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
                             result = await tools.createGoogleCalendarEvent(args.summary as string, args.start_time as string, args.end_time as string, args.description as string | undefined);
                             break;
                         case 'listGoogleCalendarEvents':
-                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
                             result = await tools.listGoogleCalendarEvents(args.start_time as string, args.end_time as string);
                             break;
                         default:
@@ -647,11 +668,8 @@ const App: React.FC = () => {
             }
         }
         
-        setMessages(prev => {
-            const newMessages = [...prev];
-            newMessages[newMessages.length - 1].text = finalResponse!;
-            return newMessages;
-        });
+        const modelMessage: Message = { role: 'model', text: finalResponse };
+        setMessages(prev => [...prev, modelMessage]);
 
         if (finalResponse && finalResponse.trim()) {
             supabase.from('messages').insert({ role: 'model', text: finalResponse, user_id: userId }).then(({ error }) => {
@@ -662,11 +680,7 @@ const App: React.FC = () => {
     } catch (error) {
         console.error('Error sending message:', error);
         const errorMessage: Message = { role: 'model', text: "Peço desculpas, Senhor. Encontrei um erro." };
-        setMessages(prev => {
-            const newMessages = [...prev];
-            newMessages[newMessages.length - 1] = errorMessage;
-            return newMessages;
-        });
+        setMessages(prev => [...prev, errorMessage]);
         supabase.from('messages').insert({...errorMessage, user_id: userId}).then(({ error }) => {
             if (error) console.error('Supabase error message insert error:', error.message);
         });
@@ -897,7 +911,7 @@ const App: React.FC = () => {
       `}>
         <div className="flex justify-between items-center mb-6 flex-shrink-0">
           <div>
-            <h1 className="text-3xl font-bold text-blue-300 mb-2">J.A.R.V.I.S.</h1>
+            <h1 className="text-3xl font-bold text-indigo-400 mb-2">J.A.R.V.I.S.</h1>
             <p className="text-gray-400">Seu painel de controle.</p>
           </div>
           <div className="flex items-center space-x-4">
@@ -969,11 +983,11 @@ const App: React.FC = () => {
         <div ref={chatContainerRef} className="flex-1 p-2 sm:p-4 space-y-4 sm:space-y-6 overflow-y-auto">
           {messages.map((msg, index) => (
             <ChatMessage 
-              key={index} 
-              message={msg} 
-              isLoading={isLoading && index === messages.length - 1} 
+              key={`${index}-${msg.role}-${msg.text.substring(0, 10)}`}
+              message={msg}
             />
           ))}
+           {isLoading && <ChatMessage isLoading={true} message={{role: 'model', text: ''}} />}
         </div>
 
         <div className="p-2 sm:p-4 bg-gray-900/80 backdrop-blur-sm border-t border-gray-700">

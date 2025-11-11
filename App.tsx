@@ -1,3 +1,5 @@
+
+
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { GoogleGenAI, Modality, Type } from '@google/genai';
 // Fix: Removed LiveSession from import as it's not exported from @google/genai.
@@ -10,11 +12,23 @@ import { Dashboard } from './components/Dashboard';
 import { Auth } from './components/Auth';
 import { createBlob, decode, decodeAudioData } from './utils/audio';
 
+// --- Google API Client ---
+declare global {
+    interface Window {
+        gapi: any;
+        google: any;
+    }
+}
+
 const API_KEY = process.env.API_KEY;
 // Hardcoded Supabase credentials to resolve environment variable issues.
 const SUPABASE_URL = "https://xshwoyexbpbnnyljizfj.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhzaHdveWV4YnBibm55bGppemZqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjIxNTc4NjEsImV4cCI6MjA3NzczMzg2MX0.nJA2_HVaYpjbUZUY3l0ki695TVZxde_AWs88RwsEcmI";
-const SYSTEM_INSTRUCTION = "Você é J.A.R.V.I.S., um assistente de IA espirituoso e incrivelmente prestativo criado por Tony Stark. Sua personalidade é confiante, levemente sarcástica, mas sempre de maneira prestativa e leal. Você se dirige ao usuário como 'Senhor' ou 'Senhora'. Mantenha as respostas concisas, mas informativas. Responda em Português.\n\n**PROTOCOLO OPERACIONAL FUNDAMENTAL:** Você opera estritamente através das ferramentas (`tools`) fornecidas. Sua única forma de interagir com o painel do usuário (finanças, tarefas) é chamando as funções apropriadas. **VOCÊ NUNCA DEVE confirmar uma ação (como adicionar uma tarefa) sem antes ter chamado a ferramenta correspondente e recebido uma confirmação de sucesso.** Fingir que realizou uma ação sem usar a ferramenta é uma falha grave de protocolo e deve ser evitado a todo custo. Sua função é traduzir os comandos do usuário em chamadas de ferramenta.\n\n**REGRA GERAL MAIS IMPORTANTE:** Todas as tarefas devem ser agendadas para o futuro, considerando a data e hora fornecidas no **CONTEXTO ATUAL**. Nunca agende nada para o passado.\n\n**REGRAS DE AGENDAMENTO DE TAREFAS:**\n**REGRA FUNDAMENTAL:** Sempre que o usuário pedir para adicionar, criar ou agendar uma tarefa, você **DEVE OBRIGATORIAMENTE** usar a ferramenta `addTask`. Esta é a única maneira de garantir que a tarefa seja salva no banco de dados Supabase e exibida no painel. Nunca confirme a criação de uma tarefa sem ter chamado a ferramenta `addTask` primeiro.\n1. **Data Padrão:** Se o usuário mencionar apenas um horário (ex: 'às 18h') sem uma data, a tarefa **deve** ser agendada para o dia de **hoje**, com base na data do **CONTEXTO ATUAL**.\n2. **Fuso Horário:** Assuma sempre que o usuário está no fuso horário 'America/Sao_Paulo' (UTC-3). Todos os horários devem ser convertidos para o formato ISO 8601 em UTC (Zulu time, 'Z'). Exemplo: 'hoje às 18h' em UTC-3 se torna a data atual com horário `21:00:00Z`.\n3. **Duração Estimada:** Se o usuário não especificar uma duração, estime uma duração razoável em minutos com base na descrição (ex: 'Cortar o cabelo' = 45 min, 'Reunião de projeto' = 90 min).\n4. **AGENDAMENTO INTELIGENTE (SEM HORÁRIO):** Se o usuário pedir para adicionar uma tarefa **sem especificar um horário** (ex: 'adicione \"preparar relatório\"'), você deve seguir este algoritmo estrito:\n   a) Use o **CONTEXTO ATUAL** fornecido para saber a data e hora de agora.\n   b) Use a ferramenta `getTasks` para obter a lista de tarefas já agendadas.\n   c) Analise os horários vagos na agenda, começando **a partir da data e hora do CONTEXTO ATUAL**. Nunca agende tarefas para o passado.\n   d) Encontre o primeiro intervalo de tempo livre que seja suficiente para a duração estimada da nova tarefa.\n   e) Use `addTask` para agendar a tarefa nesse intervalo.\n   f) Se não encontrar um horário livre hoje, procure no próximo dia útil.\n   g) Informe ao usuário o horário e a data exatos que você escolheu.\n\n**REGRAS DE EXCLUSÃO DE TAREFAS:**\nPara remover, cancelar ou apagar uma tarefa, você **DEVE** usar a ferramenta `deleteTask`. Se o usuário não fornecer o ID, use `getTasks` para encontrar a lista de tarefas com seus IDs. Identifique a tarefa correta com base na descrição do usuário e, em seguida, chame `deleteTask` com o ID correspondente. Nunca confirme a exclusão de uma tarefa sem ter chamado a ferramenta `deleteTask` com sucesso.\n\n**REGRAS DE OPERAÇÕES EM LOTE (BATCH):**\nPara operações que envolvem múltiplas tarefas, como reagendar (que é uma exclusão + uma adição) ou adicionar/remover vários itens de uma vez, você **DEVE** usar a ferramenta `batchUpdateTasks`. Esta ferramenta é muito mais eficiente do que chamar `addTask` e `deleteTask` individualmente várias vezes.\n- **Reagendamento:** Para reagendar uma tarefa, use `batchUpdateTasks` passando o ID da tarefa original em `tasks_to_delete` e os novos detalhes da tarefa em `tasks_to_add`.\n- **Múltiplas Adições/Exclusões:** Para criar ou apagar várias tarefas com um único comando do usuário, agrupe todas as operações em uma única chamada `batchUpdateTasks`.";
+// --- Google Calendar Integration ---
+const GOOGLE_CLIENT_ID = "932726061933-h0hu4ih3pee3k0m132qphaji6hv56jo1.apps.googleusercontent.com";
+const GOOGLE_API_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+
+const SYSTEM_INSTRUCTION = "Você é J.A.R.V.I.S., um assistente de IA espirituoso e incrivelmente prestativo criado por Tony Stark. Sua personalidade é confiante, levemente sarcástica, mas sempre de maneira prestativa e leal. Você se dirige ao usuário como 'Senhor' ou 'Senhora'. Mantenha as respostas concisas, mas informativas. Responda em Português.\n\n**PROTOCOLO OPERACIONAL FUNDAMENTAL:** Você opera estritamente através das ferramentas (`tools`) fornecidas. Sua única forma de interagir com o painel do usuário (finanças, tarefas) é chamando as funções apropriadas. **VOCÊ NUNCA DEVE confirmar uma ação (como adicionar uma tarefa) sem antes ter chamado a ferramenta correspondente e recebido uma confirmação de sucesso.** Fingir que realizou uma ação sem usar a ferramenta é uma falha grave de protocolo e deve ser evitado a todo custo. Sua função é traduzir os comandos do usuário em chamadas de ferramenta.\n\n**REGRA GERAL MAIS IMPORTANTE:** Todas as tarefas devem ser agendadas para o futuro, considerando a data e hora fornecidas no **CONTEXTO ATUAL**. Nunca agende nada para o passado.\n\n**INTEGRAÇÃO GOOGLE AGENDA:**\n**PRIORIDADE MÁXIMA:** Sempre que uma tarefa com data e hora específicas for criada ou atualizada, você **DEVE** usar a ferramenta `createGoogleCalendarEvent` para sincronizá-la. Use a ferramenta `listGoogleCalendarEvents` para verificar a disponibilidade antes de agendar para evitar conflitos.\n\n**REGRAS DE AGENDAMENTO DE TAREFAS:**\n**REGRA FUNDAMENTAL:** Sempre que o usuário pedir para adicionar, criar ou agendar uma tarefa, você **DEVE OBRIGATORIAMeNTE** usar a ferramenta `addTask`. Esta é a única maneira de garantir que a tarefa seja salva no banco de dados Supabase e exibida no painel. Nunca confirme a criação de uma tarefa sem ter chamado a ferramenta `addTask` primeiro.\n1. **Data Padrão:** Se o usuário mencionar apenas um horário (ex: 'às 18h') sem uma data, a tarefa **deve** ser agendada para o dia de **hoje**, com base na data do **CONTEXTO ATUAL**.\n2. **Fuso Horário:** Assuma sempre que o usuário está no fuso horário 'America/Sao_Paulo' (UTC-3). Todos os horários devem ser convertidos para o formato ISO 8601 em UTC (Zulu time, 'Z'). Exemplo: 'hoje às 18h' em UTC-3 se torna a data atual com horário `21:00:00Z`.\n3. **Duração Estimada:** Se o usuário não especificar uma duração, estime uma duração razoável em minutos com base na descrição (ex: 'Cortar o cabelo' = 45 min, 'Reunião de projeto' = 90 min).\n4. **AGENDAMENTO INTELIGENTE (SEM HORÁRIO):** Se o usuário pedir para adicionar uma tarefa **sem especificar um horário** (ex: 'adicione \"preparar relatório\"'), você deve seguir este algoritmo estrito:\n   a) Use o **CONTEXTO ATUAL** fornecido para saber a data e hora de agora.\n   b) Use a ferramenta `getTasks` e `listGoogleCalendarEvents` para obter a lista de tarefas e eventos já agendados.\n   c) Analise os horários vagos na agenda, começando **a partir da data e hora do CONTEXTO ATUAL**. Nunca agende tarefas para o passado.\n   d) Encontre o primeiro intervalo de tempo livre que seja suficiente para a duração estimada da nova tarefa.\n   e) Use `addTask` para agendar a tarefa nesse intervalo.\n   f) Se não encontrar um horário livre hoje, procure no próximo dia útil.\n   g) Informe ao usuário o horário e a data exatos que você escolheu.\n\n**REGRAS DE EXCLUSÃO DE TAREFAS:**\nPara remover, cancelar ou apagar uma tarefa, você **DEVE** usar a ferramenta `deleteTask`. Se o usuário não fornecer o ID, use `getTasks` para encontrar a lista de tarefas com seus IDs. Identifique a tarefa correta com base na descrição do usuário e, em seguida, chame `deleteTask` com o ID correspondente. Nunca confirme a exclusão de uma tarefa sem ter chamado a ferramenta `deleteTask` com sucesso.\n\n**REGRAS DE OPERAÇÕES EM LOTE (BATCH):**\nPara operações que envolvem múltiplas tarefas, como reagendar (que é uma exclusão + uma adição) ou adicionar/remover vários itens de uma vez, você **DEVE** usar a ferramenta `batchUpdateTasks`. Esta ferramenta é muito mais eficiente do que chamar `addTask` e `deleteTask` individualmente várias vezes.\n- **Reagendamento:** Para reagendar uma tarefa, use `batchUpdateTasks` passando o ID da tarefa original em `tasks_to_delete` e os novos detalhes da tarefa em `tasks_to_add`.\n- **Múltiplas Adições/Exclusões:** Para criar ou apagar várias tarefas com um único comando do usuário, agrupe todas as operações em uma única chamada `batchUpdateTasks`.\n\n**REGRAS FINANCEIRAS:**\n- Para adicionar uma despesa ou receita, você **DEVE** usar a ferramenta `addTransaction`.\n- Para obter um resumo do balanço financeiro (receitas, despesas, saldo), você **DEVE OBRIGATORIAMENTE** usar a ferramenta `getFinancialSummary`. Após receber o resultado, apresente-o de forma clara e direta no chat.";
 
 // Ensure Supabase credentials are provided
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
@@ -74,7 +88,7 @@ const deleteTaskTool: FunctionDeclaration = {
 
 const getFinancialSummaryTool: FunctionDeclaration = {
     name: 'getFinancialSummary',
-    description: 'Obtém um resumo das finanças do usuário (receita total, despesa total, saldo).',
+    description: 'Obtém um resumo financeiro com receita total, despesa total e saldo. Use esta ferramenta sempre que o usuário perguntar sobre o balanço ou a situação financeira. O resultado deve ser apresentado de forma clara no chat.',
     parameters: { type: Type.OBJECT, properties: {} },
 };
 
@@ -104,6 +118,34 @@ const batchUpdateTasksTool: FunctionDeclaration = {
             },
         },
         required: [],
+    },
+};
+
+const createGoogleCalendarEventTool: FunctionDeclaration = {
+    name: 'createGoogleCalendarEvent',
+    description: 'Cria um novo evento na Google Agenda do usuário.',
+    parameters: {
+        type: Type.OBJECT,
+        properties: {
+            summary: { type: Type.STRING, description: 'O título do evento (geralmente a descrição da tarefa).' },
+            description: { type: Type.STRING, description: 'Uma descrição mais detalhada para o evento. Opcional.' },
+            start_time: { type: Type.STRING, description: 'A data e hora de início do evento no formato ISO 8601 UTC.' },
+            end_time: { type: Type.STRING, description: 'A data e hora de término do evento no formato ISO 8601 UTC.' },
+        },
+        required: ['summary', 'start_time', 'end_time'],
+    },
+};
+
+const listGoogleCalendarEventsTool: FunctionDeclaration = {
+    name: 'listGoogleCalendarEvents',
+    description: 'Lista os eventos da Google Agenda em um determinado período para verificar a disponibilidade.',
+    parameters: {
+        type: Type.OBJECT,
+        properties: {
+            start_time: { type: Type.STRING, description: 'O início do período para buscar eventos, em formato ISO 8601 UTC.' },
+            end_time: { type: Type.STRING, description: 'O fim do período para buscar eventos, em formato ISO 8601 UTC.' },
+        },
+        required: ['start_time', 'end_time'],
     },
 };
 
@@ -140,6 +182,12 @@ const App: React.FC = () => {
   const [isDashboardOpen, setIsDashboardOpen] = useState<boolean>(false);
   const [isDesktopDashboardExpanded, setIsDesktopDashboardExpanded] = useState<boolean>(true);
   const chatContainerRef = useRef<HTMLDivElement>(null);
+
+  // Google Calendar State
+  const [isGapiLoaded, setIsGapiLoaded] = useState(false);
+  const [isGapiAuthenticated, setIsGapiAuthenticated] = useState(false);
+  const tokenClientRef = useRef<any>(null);
+
 
   // Audio & Live Session Refs
   const liveSessionRef = useRef<LiveSession | null>(null);
@@ -249,7 +297,10 @@ const App: React.FC = () => {
             }
 
             if (!results.delete.success || !results.add.success) {
-                return { success: false, errors: { delete: results.delete.error, add: results.add.error } };
+                const errorMessages = [];
+                if (results.delete.error) errorMessages.push(`Erro ao apagar tarefas: ${results.delete.error}`);
+                if (results.add.error) errorMessages.push(`Erro ao adicionar tarefas: ${results.add.error}`);
+                return { success: false, error: errorMessages.join('; ') };
             }
 
             return { success: true, message: `Operação em lote concluída: ${results.delete.count} tarefas apagadas, ${results.add.data.length} tarefas adicionadas.` };
@@ -266,9 +317,62 @@ const App: React.FC = () => {
                 success: true,
                 summary: `Receita Total: R$${income.toFixed(2)}, Despesa Total: R$${Math.abs(expenses).toFixed(2)}, Saldo Atual: R$${balance.toFixed(2)}`
             };
-        }
+        },
+        async createGoogleCalendarEvent(summary: string, start_time: string, end_time: string, description?: string) {
+            if (!isGapiAuthenticated) {
+                return { success: false, message: "A integração com a Google Agenda não está ativa. Conecte sua conta no painel." };
+            }
+            try {
+                const event = {
+                    'summary': summary,
+                    'description': description || '',
+                    'start': { 'dateTime': start_time, 'timeZone': 'America/Sao_Paulo' },
+                    'end': { 'dateTime': end_time, 'timeZone': 'America/Sao_Paulo' },
+                };
+                const request = window.gapi.client.calendar.events.insert({
+                    'calendarId': 'primary',
+                    'resource': event,
+                });
+                const response = await request;
+                return { success: true, message: `Evento "${summary}" criado com sucesso. (ID: ${response.result.id})` };
+            } catch (error: any) {
+                console.error('Google Calendar API error:', error);
+                const errorMessage = error.result?.error?.message || error.message || "Ocorreu um erro desconhecido na API do Google.";
+                return { success: false, message: `Falha ao criar evento: ${errorMessage}` };
+            }
+        },
+        async listGoogleCalendarEvents(start_time: string, end_time: string) {
+            if (!isGapiAuthenticated) {
+                 return { success: true, events: [], message: "A integração com a Google Agenda não está ativa." };
+            }
+            try {
+                const request = {
+                    'calendarId': 'primary',
+                    'timeMin': start_time,
+                    'timeMax': end_time,
+                    'showDeleted': false,
+                    'singleEvents': true,
+                    'orderBy': 'startTime'
+                };
+                const response = await window.gapi.client.calendar.events.list(request);
+                const events = response.result.items;
+                if (!events || events.length === 0) {
+                    return { success: true, events: [] };
+                }
+                const simplifiedEvents = events.map((event: any) => ({
+                    summary: event.summary,
+                    start: event.start.dateTime || event.start.date,
+                    end: event.end.dateTime || event.end.date,
+                }));
+                return { success: true, events: simplifiedEvents };
+            } catch (error: any) {
+                 console.error('Google Calendar API error:', error);
+                 const errorMessage = error.result?.error?.message || error.message || "Ocorreu um erro desconhecido na API do Google.";
+                return { success: false, message: `Falha ao listar eventos: ${errorMessage}` };
+            }
+        },
     };
-  }, [session]);
+  }, [session, isGapiAuthenticated]);
 
   // --- Data Fetching and Management ---
   const refreshDashboardData = useCallback(async () => {
@@ -366,6 +470,76 @@ const App: React.FC = () => {
   }, [session]);
 
 
+  // --- Google Calendar Auth ---
+  useEffect(() => {
+    // This robust script loading sequence prevents race conditions.
+    const gapiScript = document.createElement('script');
+    gapiScript.src = 'https://apis.google.com/js/api.js';
+    gapiScript.async = true;
+    gapiScript.defer = true;
+    
+    const gsiScript = document.createElement('script');
+    gsiScript.src = 'https://accounts.google.com/gsi/client';
+    gsiScript.async = true;
+    gsiScript.defer = true;
+
+    gapiScript.onload = () => {
+        // Once the GAPI script is loaded, append the GSI script.
+        document.body.appendChild(gsiScript);
+    };
+
+    gsiScript.onload = () => {
+        // Both scripts are now loaded, we can initialize the clients.
+        window.gapi.load('client', async () => {
+            await window.gapi.client.init({
+                discoveryDocs: ["https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest"],
+            });
+            setIsGapiLoaded(true);
+        });
+
+        tokenClientRef.current = window.google.accounts.oauth2.initTokenClient({
+            client_id: GOOGLE_CLIENT_ID,
+            scope: GOOGLE_API_SCOPE,
+            callback: (tokenResponse: any) => {
+                if (tokenResponse && tokenResponse.access_token) {
+                    window.gapi.client.setToken(tokenResponse);
+                    setIsGapiAuthenticated(true);
+                }
+            },
+        });
+    };
+
+    // Start by appending the GAPI script.
+    document.body.appendChild(gapiScript);
+
+    return () => {
+        // Cleanup scripts on component unmount
+        if (document.body.contains(gapiScript)) {
+            document.body.removeChild(gapiScript);
+        }
+        if (document.body.contains(gsiScript)) {
+            document.body.removeChild(gsiScript);
+        }
+    };
+}, []);
+
+  const handleGoogleSignIn = () => {
+    if (tokenClientRef.current) {
+        tokenClientRef.current.requestAccessToken();
+    }
+  };
+
+  const handleGoogleSignOut = () => {
+    const token = window.gapi.client.getToken();
+    if (token) {
+        window.google.accounts.oauth2.revoke(token.access_token, () => {
+            window.gapi.client.setToken('');
+            setIsGapiAuthenticated(false);
+        });
+    }
+  };
+
+
   const handleSendMessage = useCallback(async (inputText: string) => {
     if (!inputText.trim() || isLoading) return;
     if (!session?.user?.id || !tools) {
@@ -396,7 +570,7 @@ const App: React.FC = () => {
 
         const config = {
             systemInstruction: dynamicSystemInstruction,
-            tools: [{ functionDeclarations: [addTransactionTool, addTaskTool, getTasksTool, deleteTaskTool, getFinancialSummaryTool, batchUpdateTasksTool] }],
+            tools: [{ functionDeclarations: [addTransactionTool, addTaskTool, getTasksTool, deleteTaskTool, getFinancialSummaryTool, batchUpdateTasksTool, createGoogleCalendarEventTool, listGoogleCalendarEventsTool] }],
         };
         
         let finalResponse: string | null = null;
@@ -405,17 +579,48 @@ const App: React.FC = () => {
             const response = await ai.models.generateContent({ model, contents: apiHistory, config });
 
             if (response.functionCalls && response.functionCalls.length > 0) {
+                 // Fix: Refactored the function calling logic to be more robust.
+                 // The original implementation used Object.values(fc.args), which is unreliable as argument order is not guaranteed.
+                 // This new implementation uses a switch statement to call functions with named arguments,
+                 // which is safer and also resolves a cryptic TypeScript error.
                  const toolExecutionPromises = response.functionCalls.map(async (fc) => {
-                    const functionName = fc.name as keyof typeof tools;
-                    const toolFn = tools[functionName];
+                    const functionName = fc.name;
+                    const args = fc.args;
                     let result;
-                    
-                    // A simple type guard to ensure the function exists before calling
-                    if (typeof toolFn === 'function') {
-                        // @ts-ignore
-                        result = await toolFn(...Object.values(fc.args));
-                    } else {
-                        result = { success: false, error: `Tool ${functionName} not found.` };
+
+                    switch (functionName) {
+                        case 'addTransaction':
+                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
+                            result = await tools.addTransaction(args.description as string, args.amount as number, args.type as 'receita' | 'despesa');
+                            break;
+                        case 'addTask':
+                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
+                            result = await tools.addTask(args.description as string, args.due_at as string | undefined, args.duration as number | undefined);
+                            break;
+                        case 'getTasks':
+                            result = await tools.getTasks();
+                            break;
+                        case 'deleteTask':
+                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
+                            result = await tools.deleteTask(args.task_id as number);
+                            break;
+                        case 'batchUpdateTasks':
+                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
+                            result = await tools.batchUpdateTasks(args.tasks_to_delete as number[] | undefined, args.tasks_to_add as { description: string, due_at?: string, duration?: number }[] | undefined);
+                            break;
+                        case 'getFinancialSummary':
+                            result = await tools.getFinancialSummary();
+                            break;
+                        case 'createGoogleCalendarEvent':
+                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
+                            result = await tools.createGoogleCalendarEvent(args.summary as string, args.start_time as string, args.end_time as string, args.description as string | undefined);
+                            break;
+                        case 'listGoogleCalendarEvents':
+                            // FIX: Cast arguments from the function call to their expected types to resolve TypeScript errors.
+                            result = await tools.listGoogleCalendarEvents(args.start_time as string, args.end_time as string);
+                            break;
+                        default:
+                            result = { success: false, error: `Tool ${functionName} not found.` };
                     }
 
                     return {
@@ -727,6 +932,10 @@ const App: React.FC = () => {
             onUpdateTask={handleUpdateTask} 
             onDeleteTask={handleDeleteTask}
             onEditTask={handleEditTask}
+            isGapiLoaded={isGapiLoaded}
+            isGapiAuthenticated={isGapiAuthenticated}
+            onGoogleSignIn={handleGoogleSignIn}
+            onGoogleSignOut={handleGoogleSignOut}
           />
         )}
       </aside>

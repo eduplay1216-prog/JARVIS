@@ -1,4 +1,3 @@
-
 import React, { useState, useMemo } from 'react';
 import type { Transaction, Task } from '../types';
 
@@ -8,10 +7,6 @@ interface DashboardProps {
     onUpdateTask: (id: number, isCompleted: boolean) => void;
     onDeleteTask: (id: number) => void;
     onEditTask: (id: number, updates: { description?: string; due_at?: string | null; duration?: number | null }) => void;
-    isGapiLoaded: boolean;
-    isGapiAuthenticated: boolean;
-    onGoogleSignIn: () => void;
-    onGoogleSignOut: () => void;
 }
 
 const FinancialCard: React.FC<{ title: string; amount: number; colorClass: string }> = ({ title, amount, colorClass }) => (
@@ -233,17 +228,14 @@ const TaskModal: React.FC<{
     );
 };
 
-export const Dashboard: React.FC<DashboardProps> = ({ 
-    transactions, tasks, onUpdateTask, onDeleteTask, onEditTask,
-    isGapiLoaded, isGapiAuthenticated, onGoogleSignIn, onGoogleSignOut
-}) => {
-    const [activeSection, setActiveSection] = useState<'financial' | 'calendar' | 'settings' | null>('calendar');
+export const Dashboard: React.FC<DashboardProps> = ({ transactions, tasks, onUpdateTask, onDeleteTask, onEditTask }) => {
+    const [activeSection, setActiveSection] = useState<'financial' | 'calendar' | null>('calendar');
     const [currentDate, setCurrentDate] = useState(new Date());
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
 
     const income = transactions.filter(t => t.type === 'receita').reduce((sum, t) => sum + t.amount, 0);
-    const expenses = transactions.filter(t => t.type === 'despesa').reduce((sum, t) => sum + t.amount, 0);
-    const balance = income + expenses;
+    const expenses = transactions.filter(t => t.type === 'despesa').reduce((sum, t) => sum + Math.abs(t.amount), 0);
+    const balance = income - expenses;
     
     const tasksByDate = useMemo(() => {
         const map = new Map<string, Task[]>();
@@ -256,7 +248,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         return map;
     }, [tasks]);
 
-    const handleToggleSection = (section: 'financial' | 'calendar' | 'settings') => {
+    const handleToggleSection = (section: 'financial' | 'calendar') => {
         setActiveSection(prev => (prev === section ? null : section));
     };
 
@@ -310,63 +302,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         return cells;
     };
 
-    const GoogleConnectButton: React.FC = () => {
-        if (!isGapiLoaded) {
-            return (
-                <button disabled className="w-full flex items-center justify-center gap-3 px-4 py-2 font-bold text-white bg-gray-600 rounded-md disabled:opacity-50">
-                    Carregando API do Google...
-                </button>
-            );
-        }
-
-        if (isGapiAuthenticated) {
-            return (
-                <button 
-                    onClick={onGoogleSignOut}
-                    className="w-full flex items-center justify-center gap-3 px-4 py-2 font-bold text-white bg-green-600 rounded-md hover:bg-green-700 transition-colors"
-                >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>
-                    Google Agenda Conectado
-                </button>
-            );
-        }
-
-        return (
-             <button 
-                onClick={onGoogleSignIn}
-                className="w-full flex items-center justify-center gap-3 px-4 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
-            >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm1 5a1 1 0 000 2h6a1 1 0 100-2H7z" clipRule="evenodd" />
-                </svg>
-                Conectar Google Agenda
-            </button>
-        );
-    };
-
     return (
         <div className="flex flex-col space-y-4 overflow-y-auto flex-1">
-            {/* Settings Accordion */}
-            <section>
-                <div 
-                    className="flex justify-between items-center p-3 cursor-pointer bg-gray-800/50 rounded-lg border border-gray-700/50 hover:bg-gray-700/30 transition-colors"
-                    onClick={() => handleToggleSection('settings')}
-                    aria-expanded={activeSection === 'settings'}
-                >
-                    <h2 className="text-xl font-semibold text-gray-200">Configurações</h2>
-                    <svg xmlns="http://www.w3.org/2000/svg" className={`h-6 w-6 text-gray-400 transition-transform duration-300 ${activeSection === 'settings' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                    </svg>
-                </div>
-                <div className={`transition-all duration-500 ease-in-out overflow-hidden ${activeSection === 'settings' ? 'max-h-96' : 'max-h-0'}`}>
-                    <div className="p-4 border border-t-0 border-gray-700/50 rounded-b-lg">
-                        <h3 className="text-lg font-semibold text-gray-300 mb-3">Integrações</h3>
-                        <GoogleConnectButton />
-                         <p className="text-xs text-gray-500 mt-2">Permita que o J.A.R.V.I.S. leia e adicione eventos à sua agenda.</p>
-                    </div>
-                </div>
-            </section>
-            
             {/* Financial Summary Accordion */}
             <section>
                 <div 

@@ -474,67 +474,53 @@ const App: React.FC = () => {
     if (isLoading) return;
     if (!session?.user?.id) {
         console.error("User not authenticated, cannot upload audio.");
-        setMessages(prev => [...prev, {role: 'model', text: "Autenticação necessária. Por favor, recarregue a página."}]);
+        setMessages(prev => [...prev, { role: 'model', text: "Autenticação necessária. Por favor, recarregue a página." }]);
         return;
     }
-    const userId = session.user.id;
 
     setIsLoading(true);
-    const userMessage: Message = { role: 'user', text: `Arquivo de áudio para transcrever: ${file.name}` };
-    setMessages(prev => [...prev, userMessage, { role: 'model', text: '' }]);
-
-    supabase.from('messages').insert({ role: userMessage.role, text: userMessage.text, user_id: userId }).then(({ error }) => {
-        if (error) console.error('Supabase user message insert error:', error.message);
-    });
 
     try {
         const base64Audio = await fileToBase64(file);
         const ai = new GoogleGenAI({ apiKey: API_KEY! });
-        
+
         const audioPart = {
-          inlineData: {
-            mimeType: file.type,
-            data: base64Audio,
-          },
+            inlineData: {
+                mimeType: file.type,
+                data: base64Audio,
+            },
         };
-        const textPart = { text: "Senhor, por favor, transcreva o áudio fornecido. Responda apenas com o texto transcrito." };
+        const textPart = { text: "Transcreva este áudio. Responda APENAS com o texto transcrito." };
 
         const response = await ai.models.generateContent({
-          model: 'gemini-2.5-pro',
-          contents: [{ parts: [audioPart, textPart] }],
+            model: 'gemini-2.5-pro',
+            contents: [{ parts: [audioPart, textPart] }],
         });
 
-        const transcription = response.text ?? 'Não foi possível transcrever o áudio.';
+        const transcription = response.text?.trim();
 
-        setMessages(prev => {
-            const newMessages = [...prev];
-            // This replaces the "Arquivo de áudio..." user message with the transcription.
-            // A better UX might be to show both, but for now let's keep it simple.
-            newMessages[newMessages.length - 2].text = transcription; // Update user message with transcription
-            newMessages.pop(); // Remove the empty model message placeholder
-            return newMessages;
-        });
-        
-        // Let's decide if we want to also send this transcription to handleSendMessage
-        // For now, let's just insert it as a user message.
-        supabase.from('messages').update({ text: transcription }).eq('text', userMessage.text).eq('user_id', userId);
-
+        if (transcription) {
+            // The loading state will now be handled by handleSendMessage
+            await handleSendMessage(transcription);
+        } else {
+            setMessages(prev => [...prev, { role: 'model', text: "Não foi possível transcrever o áudio, Senhor." }]);
+            setIsLoading(false); // Manually set loading to false on failure
+        }
 
     } catch (error) {
         console.error('Error transcribing audio:', error);
         const errorMessage: Message = { role: 'model', text: "Peço desculpas, Senhor. Não consegui processar o arquivo de áudio." };
-        setMessages(prev => {
-            const newMessages = [...prev];
-            newMessages[newMessages.length - 1] = errorMessage;
-            return newMessages;
-        });
-        supabase.from('messages').insert({...errorMessage, user_id: userId}).then(({ error }) => {
-            if (error) console.error('Supabase error message insert error:', error.message);
-        });
-    } finally {
+        setMessages(prev => [...prev, errorMessage]);
+        
+        if (session.user.id) {
+             supabase.from('messages').insert({ ...errorMessage, user_id: session.user.id }).then(({ error }) => {
+                if (error) console.error('Supabase error message insert error:', error.message);
+            });
+        }
+
         setIsLoading(false);
     }
-  }, [isLoading, messages, session]);
+  }, [isLoading, session, handleSendMessage]);
 
 
   // Audio recording logic (start, stop, toggle) remains largely unchanged
